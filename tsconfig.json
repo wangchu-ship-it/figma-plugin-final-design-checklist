@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2017",
-    "lib": ["ES2017"],
+    "lib": ["ES2020"],
     "strict": true,
     "module": "ESNext",
     "moduleResolution": "bundler",

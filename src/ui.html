@@ -3,41 +3,426 @@
   <head>
     <meta charset="utf-8" />
     <style>
+      * { box-sizing: border-box; }
       body {
+        margin: 0;
         font: 12px/1.4 Inter, system-ui, sans-serif;
-        margin: 16px;
         color: var(--figma-color-text);
+        background: var(--figma-color-bg);
       }
-
-      h1 {
-        font-size: 14px;
-        font-weight: 600;
-        margin: 0 0 8px;
+      .app { display: flex; flex-direction: column; height: 100vh; }
+      header, .toolbar, footer, .summary, .filters { padding: 12px 16px; }
+      header { border-bottom: 1px solid var(--figma-color-border); }
+      h1 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+      .hint, .meta, #status, .empty, .comment { color: var(--figma-color-text-secondary); }
+      .hint, .empty { margin: 0; }
+      .toolbar, footer, .summary, .finding-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      footer, .summary { align-items: center; justify-content: space-between; }
+      footer { border-top: 1px solid var(--figma-color-border); }
+      .list, .findings { flex: 1; margin: 0; padding: 0 8px 8px; overflow: auto; list-style: none; }
+      .screen, .finding {
+        display: flex; gap: 8px; width: 100%; margin: 0 0 4px; padding: 8px;
+        border-radius: 6px; background: transparent; color: inherit; text-align: left;
       }
-
-      p {
-        margin: 0 0 16px;
-        color: var(--figma-color-text-secondary);
-      }
-
-      button {
-        border: none;
+      .screen { align-items: flex-start; cursor: pointer; }
+      .finding { flex-direction: column; cursor: pointer; border: 1px solid var(--figma-color-border); }
+      .screen:hover, .screen.selected, .finding:hover { background: var(--figma-color-bg-secondary); }
+      .name { font-weight: 600; }
+      .empty { margin: 16px; }
+      .comment { margin: 0; white-space: pre-wrap; }
+      textarea {
+        width: 100%;
+        min-height: 56px;
+        resize: vertical;
+        border: 1px solid var(--figma-color-border);
         border-radius: 6px;
-        padding: 8px 12px;
-        background: var(--figma-color-bg-brand);
-        color: var(--figma-color-text-onbrand);
-        cursor: pointer;
+        padding: 6px 8px;
+        font: inherit;
+        color: inherit;
+        background: var(--figma-color-bg);
       }
+      button.action {
+        border: none; border-radius: 6px; padding: 8px 12px;
+        background: var(--figma-color-bg-secondary); color: var(--figma-color-text); cursor: pointer;
+      }
+      button.primary { background: var(--figma-color-bg-brand); color: var(--figma-color-text-onbrand); }
+      button.action:disabled { opacity: 0.5; cursor: default; }
+      .chip {
+        border: 1px solid var(--figma-color-border); border-radius: 12px;
+        padding: 4px 8px; background: transparent; color: inherit; cursor: pointer;
+      }
+      .chip.active { background: var(--figma-color-bg-brand); color: var(--figma-color-text-onbrand); border-color: transparent; }
+      .filters { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 0; }
+      .sev { font-weight: 600; text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; }
+      .sev.error { color: var(--figma-color-text-danger); }
+      .sev.warning { color: var(--figma-color-text-warning); }
+      .sev.info { color: var(--figma-color-text-secondary); }
+      .count.error { color: var(--figma-color-text-danger); }
+      .count.warning { color: var(--figma-color-text-warning); }
+      .hidden { display: none; }
     </style>
   </head>
   <body>
-    <h1>Final Design Checklist</h1>
-    <p>Plugin loaded. Design QA checks will be added here.</p>
-    <button id="close">Close</button>
+    <div class="app">
+      <header>
+        <h1>Final Design Checklist</h1>
+        <p class="hint" id="hint">Select screens, then run QA.</p>
+      </header>
+
+      <div id="select-view" class="app" style="height: auto; flex: 1; min-height: 0;">
+        <div class="toolbar">
+          <button class="action" id="select-all" type="button">Select all</button>
+          <button class="action" id="clear" type="button">Clear</button>
+        </div>
+        <ul class="list" id="screen-list"></ul>
+        <p class="empty" id="empty" hidden></p>
+      </div>
+
+      <div id="report-view" class="hidden" style="flex: 1; min-height: 0; display: none; flex-direction: column;">
+        <div class="summary">
+          <div id="counts"></div>
+          <button class="action" id="back" type="button">Screens</button>
+        </div>
+        <div class="filters" id="status-filters"></div>
+        <div class="filters" id="filters"></div>
+        <ul class="findings" id="findings"></ul>
+        <p class="empty" id="report-empty" hidden></p>
+      </div>
+
+      <footer>
+        <span id="status">No screens selected</span>
+        <div class="toolbar" style="padding: 0;">
+          <button class="action primary" id="run" type="button">Run QA</button>
+          <button class="action" id="close" type="button">Close</button>
+        </div>
+      </footer>
+    </div>
     <script>
-      document.getElementById("close").onclick = () => {
-        parent.postMessage({ pluginMessage: { type: "close" } }, "*");
+      const CATEGORIES = [
+        ["all", "All"],
+        ["spacing", "Spacing"],
+        ["typography", "Type"],
+        ["colors", "Colors"],
+        ["components", "Components"],
+        ["layout", "Layout"],
+        ["hygiene", "Hygiene"],
+        ["patterns", "Patterns"],
+        ["cross-screen", "Cross-screen"],
+      ];
+
+      let screens = [];
+      let selectedIds = [];
+      let runIds = [];
+      let report = null;
+      let running = false;
+      let view = "select";
+      let category = "all";
+      let statusFilter = "open";
+      let editingId = null;
+
+      function post(pluginMessage) {
+        parent.postMessage({ pluginMessage }, "*");
+      }
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function setView(next) {
+        view = next;
+        $("select-view").style.display = next === "select" ? "flex" : "none";
+        $("report-view").style.display = next === "report" ? "flex" : "none";
+        $("report-view").classList.toggle("hidden", next !== "report");
+      }
+
+      function renderScreens() {
+        const list = $("screen-list");
+        const empty = $("empty");
+        const selected = new Set(selectedIds);
+        list.innerHTML = "";
+
+        if (screens.length === 0) {
+          empty.hidden = false;
+          empty.textContent = "No frames found on this page. Create a frame for each screen, then select it.";
+        } else {
+          empty.hidden = true;
+          for (const screen of screens) {
+            const item = document.createElement("li");
+            const row = document.createElement("div");
+            const checkbox = document.createElement("input");
+            const text = document.createElement("span");
+            row.className = "screen" + (selected.has(screen.id) ? " selected" : "");
+            checkbox.type = "checkbox";
+            checkbox.checked = selected.has(screen.id);
+            checkbox.addEventListener("click", (event) => event.stopPropagation());
+            checkbox.addEventListener("change", () => {
+              const next = new Set(selectedIds);
+              if (checkbox.checked) next.add(screen.id);
+              else next.delete(screen.id);
+              post({ type: "set-selection", ids: [...next] });
+            });
+            text.innerHTML = `<div class="name"></div><div class="meta"></div>`;
+            text.querySelector(".name").textContent = screen.name;
+            text.querySelector(".meta").textContent = screen.width + " × " + screen.height;
+            row.append(checkbox, text);
+            row.addEventListener("click", () => post({ type: "focus", id: screen.id }));
+            item.append(row);
+            list.append(item);
+          }
+        }
+
+        $("select-all").disabled = screens.length === 0;
+        $("clear").disabled = selectedIds.length === 0;
+      }
+
+      function openFindings() {
+        return report ? report.findings.filter((item) => item.status !== "resolved") : [];
+      }
+
+      function resolvedFindings() {
+        return report ? report.findings.filter((item) => item.status === "resolved") : [];
+      }
+
+      function visibleFindings() {
+        const pool = statusFilter === "resolved" ? resolvedFindings() : openFindings();
+        if (category === "all") return pool;
+        return pool.filter((item) => item.category === category);
+      }
+
+      function nodeIds(ids) {
+        return (ids || []).filter((id) => typeof id === "string" && id.length > 0 && id.indexOf("#") === -1 && id.indexOf("__") === -1);
+      }
+
+      function reviewPayload(finding, extra) {
+        return Object.assign({ type: "set-review", findingId: finding.id, nodeId: finding.nodeId }, extra);
+      }
+
+      function addButton(parent, label, className, onClick) {
+        const button = document.createElement("button");
+        button.className = className;
+        button.type = "button";
+        button.textContent = label;
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          onClick();
+        });
+        parent.append(button);
+      }
+
+      function renderReport() {
+        if (!report) return;
+        $("counts").innerHTML =
+          `<strong class="count error">${report.counts.error}</strong> errors · ` +
+          `<strong class="count warning">${report.counts.warning}</strong> warnings · ` +
+          `${report.counts.info} info`;
+
+        const statusFilters = $("status-filters");
+        statusFilters.innerHTML = "";
+        for (const [id, label, count] of [
+          ["open", "Open", openFindings().length],
+          ["resolved", "Resolved", resolvedFindings().length],
+        ]) {
+          const button = document.createElement("button");
+          button.className = "chip" + (statusFilter === id ? " active" : "");
+          button.textContent = label + " " + count;
+          button.onclick = () => {
+            statusFilter = id;
+            editingId = null;
+            renderReport();
+          };
+          statusFilters.append(button);
+        }
+
+        const pool = statusFilter === "resolved" ? resolvedFindings() : openFindings();
+        const filters = $("filters");
+        filters.innerHTML = "";
+        for (const [id, label] of CATEGORIES) {
+          const count = id === "all" ? pool.length : pool.filter((item) => item.category === id).length;
+          const button = document.createElement("button");
+          button.className = "chip" + (category === id ? " active" : "");
+          button.textContent = count ? label + " " + count : label;
+          button.onclick = () => {
+            category = id;
+            renderReport();
+          };
+          filters.append(button);
+        }
+
+        const items = visibleFindings();
+        const list = $("findings");
+        const empty = $("report-empty");
+        list.innerHTML = "";
+        empty.hidden = items.length > 0;
+        empty.textContent = statusFilter === "resolved"
+          ? "No resolved issues yet. Mark an issue resolved to hide it on the next run."
+          : report.findings.length === 0
+            ? "No issues found on the selected screens."
+            : "No open issues in this category.";
+
+        for (const finding of items) {
+          const item = document.createElement("li");
+          item.className = "finding";
+          const related = nodeIds([finding.nodeId].concat(finding.relatedNodeIds || []));
+          const header = document.createElement("div");
+          header.innerHTML = `<span class="sev ${finding.severity}">${finding.severity}</span> · ${finding.category}`;
+          const title = document.createElement("div");
+          title.className = "name";
+          title.textContent = finding.title;
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          meta.textContent = finding.nodeName + " · " + finding.screenName;
+          const detail = document.createElement("div");
+          detail.textContent = finding.detail;
+          item.append(header, title, meta, detail);
+
+          if (finding.comment) {
+            const comment = document.createElement("p");
+            comment.className = "comment";
+            comment.textContent = "Comment: " + finding.comment;
+            item.append(comment);
+          }
+
+          if (editingId === finding.id) {
+            const box = document.createElement("textarea");
+            box.value = finding.comment || "";
+            box.placeholder = "Why this is intentional, or what still needs a look…";
+            box.addEventListener("click", (event) => {
+              event.stopPropagation();
+            });
+            item.append(box);
+            const actions = document.createElement("div");
+            actions.className = "finding-actions";
+            addButton(actions, "Save comment", "action primary", () => {
+              post(reviewPayload(finding, { comment: box.value }));
+              editingId = null;
+            });
+            addButton(actions, "Cancel", "action", () => {
+              editingId = null;
+              renderReport();
+            });
+            item.append(actions);
+          } else {
+            const actions = document.createElement("div");
+            actions.className = "finding-actions";
+            if (finding.fix && finding.status !== "resolved") {
+              addButton(actions, finding.fix.label, "action primary", () => {
+                post({ type: "apply-fix", findingId: finding.id });
+              });
+            }
+            addButton(actions, finding.comment ? "Edit comment" : "Comment", "action", () => {
+              editingId = finding.id;
+              renderReport();
+            });
+            if (finding.status === "resolved") {
+              addButton(actions, "Reopen", "action", () => {
+                post(reviewPayload(finding, { status: "open" }));
+              });
+            } else {
+              addButton(actions, "Mark resolved", "action", () => {
+                post(reviewPayload(finding, { status: "resolved" }));
+              });
+            }
+            item.append(actions);
+          }
+
+          item.addEventListener("click", (event) => {
+            const target = event.target;
+            if (target && target.closest && target.closest("button, textarea")) {
+              return;
+            }
+            post({ type: "focus-nodes", ids: related });
+          });
+          list.append(item);
+        }
+      }
+
+      function render() {
+        if (running) {
+          $("hint").textContent = "Checking selected screens against the library…";
+          $("status").textContent = "Running QA";
+          $("run").disabled = true;
+          $("run").textContent = "Running…";
+          return;
+        }
+
+        $("run").textContent = view === "report" ? "Re-run QA" : "Run QA";
+        $("run").disabled = (view === "select" ? selectedIds : runIds).length === 0;
+
+        if (view === "select") {
+          $("hint").textContent = "Select frames on the canvas (Shift-click for multiple), or check screens below.";
+          const count = selectedIds.length;
+          $("status").textContent =
+            count === 0 ? "No screens selected" : count === 1 ? "1 screen selected" : count + " screens selected";
+          renderScreens();
+          return;
+        }
+
+        $("hint").textContent = report
+          ? `Library: ${report.library.colorVariables} colors, ${report.library.spacingTokens} spacing tokens, ${report.library.textStyles} text styles. Mark issues resolved so they stay dismissed.`
+          : "QA report";
+        const openCount = openFindings().length;
+        $("status").textContent = report
+          ? openCount + " open · " + (report.resolvedCount || 0) + " resolved"
+          : "";
+        $("run").textContent = "Re-run QA";
+        renderReport();
+      }
+
+      $("select-all").onclick = () => post({ type: "set-selection", ids: screens.map((screen) => screen.id) });
+      $("clear").onclick = () => post({ type: "set-selection", ids: [] });
+      $("close").onclick = () => post({ type: "close" });
+      $("back").onclick = () => {
+        setView("select");
+        render();
       };
+      $("run").onclick = () => {
+        const ids = view === "report" ? runIds : selectedIds;
+        runIds = ids;
+        statusFilter = "open";
+        editingId = null;
+        post({ type: "run-qa", ids });
+      };
+
+      onmessage = (event) => {
+        const message = event.data.pluginMessage;
+        if (!message) return;
+
+        if (message.type === "state") {
+          screens = message.screens;
+          if (view === "select") {
+            selectedIds = message.selectedIds;
+          }
+          render();
+          return;
+        }
+
+        if (message.type === "running") {
+          running = true;
+          render();
+          return;
+        }
+
+        if (message.type === "report") {
+          running = false;
+          report = message.report;
+          setView("report");
+          render();
+          return;
+        }
+
+        if (message.type === "error") {
+          running = false;
+          $("hint").textContent = message.message;
+          $("run").disabled = selectedIds.length === 0;
+          $("run").textContent = "Run QA";
+          $("status").textContent = "QA failed";
+        }
+      };
+
+      setView("select");
+      post({ type: "ready" });
     </script>
   </body>
 </html>
