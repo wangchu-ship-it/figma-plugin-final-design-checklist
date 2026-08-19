@@ -5,6 +5,7 @@ export function checkHygiene(ctx: CheckContext) {
   for (const { node, screen, hidden, depth } of ctx.nodes) {
     if (hidden && depth > 0) {
       ctx.add({
+        ruleId: "hygiene-hidden",
         category: "hygiene",
         severity: "info",
         title: "Hidden leftover layer",
@@ -22,6 +23,7 @@ export function checkHygiene(ctx: CheckContext) {
     if (isDefaultName(node.name) && node.type !== "TEXT") {
       const name = suggestedName(node);
       ctx.add({
+        ruleId: "hygiene-default-name",
         category: "hygiene",
         severity: depth === 0 ? "error" : "warning",
         title: depth === 0 ? "Screen has a default frame name" : "Layer has a default name",
@@ -39,6 +41,7 @@ export function checkHygiene(ctx: CheckContext) {
     if (node.type === "TEXT" && node.autoRename === false && isDefaultName(node.name) && firstText(node)) {
       const name = suggestedName(node);
       ctx.add({
+        ruleId: "hygiene-text-name",
         category: "hygiene",
         severity: "info",
         title: "Text layer is mislabeled",
@@ -53,16 +56,12 @@ export function checkHygiene(ctx: CheckContext) {
       });
     }
 
-    if (
-      hasChildren(node) &&
-      node.type === "FRAME" &&
-      node.children.length === 0 &&
-      depth > 0
-    ) {
+    if (hasChildren(node) && node.type === "FRAME" && node.children.length === 0 && depth > 0) {
       const fills = "fills" in node ? node.fills : [];
       const hasFill = fills !== figma.mixed && fills.some((paint) => paint.visible !== false);
       if (!hasFill) {
         ctx.add({
+          ruleId: "hygiene-empty-frame",
           category: "hygiene",
           severity: "info",
           title: "Empty frame",

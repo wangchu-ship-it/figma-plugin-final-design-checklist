@@ -1,6 +1,7 @@
 import type { PluginToUIMessage, ScreenInfo, UIToPluginMessage } from "./messages";
 import { applyFindingFix } from "./qa/fixes";
-import { runQa } from "./qa/run";
+import { loadReview, upsertReview } from "./qa/review";
+import { applyReviewToReport, runQa } from "./qa/run";
 import type { QaReport } from "./qa/types";
 
 figma.showUI(__html__, { width: 420, height: 640, themeColors: true });
@@ -173,6 +174,27 @@ figma.ui.onmessage = (message: UIToPluginMessage) => {
         const text = error instanceof Error ? error.message : "Fix failed";
         figma.notify(text);
       });
+    return;
+  }
+
+  if (message.type === "set-review") {
+    if (!lastReport) {
+      return;
+    }
+
+    const store = upsertReview(loadReview(), message.findingId, {
+      status: message.status,
+      comment: message.comment,
+    });
+    lastReport = applyReviewToReport(lastReport, store);
+    post({ type: "report", report: lastReport });
+    if (message.status === "resolved") {
+      figma.notify("Marked resolved — hidden on future QA runs");
+    } else if (message.status === "open") {
+      figma.notify("Reopened");
+    } else {
+      figma.notify("Comment saved");
+    }
     return;
   }
 

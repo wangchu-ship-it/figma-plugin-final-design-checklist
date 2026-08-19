@@ -1,4 +1,4 @@
-import type { CheckContext, NewFinding, TextSignature } from "./types";
+import type { CheckContext, NewFinding, ReviewStore, TextSignature } from "./types";
 
 const DEFAULT_NAMES =
   /^(Frame|Group|Rectangle|Ellipse|Line|Vector|Polygon|Star|Boolean|Component|Section|Text|Image|Video|Slice|Instance|Variant)(\s+\d+)?$/i;
@@ -21,26 +21,36 @@ export const DEFAULT_SPACING_SCALE = [
   0, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 120, 128, 160, 200,
 ];
 
+export function findingId(ruleId: string, nodeId: string, extra = ""): string {
+  return extra ? `${ruleId}:${nodeId}:${extra}` : `${ruleId}:${nodeId}`;
+}
+
 export function createContext(
   library: CheckContext["library"],
   screens: FrameNode[],
   nodes: CheckContext["nodes"],
+  review: ReviewStore,
 ): CheckContext {
   const findings: CheckContext["findings"] = [];
-  let sequence = 0;
+  const seen = new Set<string>();
 
   return {
     library,
     screens,
     nodes,
+    review,
     findings,
     add(input: NewFinding) {
-      if (findings.length >= 400) {
+      const id = findingId(input.ruleId, input.node.id, input.extra ?? "");
+      if (seen.has(id) || findings.length >= 400) {
         return;
       }
+      seen.add(id);
 
+      const note = review[id];
       findings.push({
-        id: `${input.category}:${input.node.id}:${sequence++}`,
+        id,
+        ruleId: input.ruleId,
         category: input.category,
         severity: input.severity,
         title: input.title,
@@ -51,6 +61,8 @@ export function createContext(
         screenName: input.screen.name,
         relatedNodeIds: input.relatedNodes?.map((node) => node.id),
         fix: input.fix,
+        status: note?.status ?? "open",
+        comment: note?.comment ?? "",
       });
     },
   };
@@ -141,6 +153,14 @@ export function colorKey(r: number, g: number, b: number, a = 1): string {
   return `${round(r, 3)},${round(g, 3)},${round(b, 3)},${round(a, 2)}`;
 }
 
+export function toHex(r: number, g: number, b: number): string {
+  const channel = (value: number) =>
+    Math.max(0, Math.min(255, Math.round(value * 255)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(r)}${channel(g)}${channel(b)}`.toUpperCase();
+}
+
 export function colorDistance(
   a: { r: number; g: number; b: number },
   b: { r: number; g: number; b: number },
@@ -158,10 +178,9 @@ export function solidPaints(paints: ReadonlyArray<Paint> | PluginAPI["mixed"]): 
   );
 }
 
-export function firstText(node: SceneNode): string | null {
+export function firstTextNode(node: SceneNode): TextNode | null {
   if (node.type === "TEXT") {
-    const value = node.characters.replace(/\s+/g, " ").trim();
-    return value.length > 0 ? value.slice(0, 40) : null;
+    return node;
   }
 
   if (node.type === "INSTANCE" || !hasChildren(node)) {
@@ -169,13 +188,36 @@ export function firstText(node: SceneNode): string | null {
   }
 
   for (const child of node.children) {
-    const value = firstText(child);
-    if (value) {
-      return value;
+    const found = firstTextNode(child);
+    if (found) {
+      return found;
     }
   }
 
   return null;
+}
+
+export function firstText(node: SceneNode): string | null {
+  const text = firstTextNode(node);
+  if (!text) {
+    return null;
+  }
+
+  const value = text.characters.replace(/\s+/g, " ").trim();
+  return value.length > 0 ? value.slice(0, 40) : null;
+}
+
+export function estimatedLineCount(text: TextNode): number {
+  const fontSize = text.fontSize === figma.mixed ? 12 : text.fontSize;
+  let lineHeight = fontSize * 1.2;
+  const raw = text.lineHeight;
+  if (raw !== figma.mixed && raw.unit === "PIXELS") {
+    lineHeight = raw.value;
+  } else if (raw !== figma.mixed && raw.unit === "PERCENT") {
+    lineHeight = (fontSize * raw.value) / 100;
+  }
+
+  return Math.max(1, Math.round(text.height / Math.max(lineHeight, 1)));
 }
 
 export function suggestedName(node: SceneNode): string {

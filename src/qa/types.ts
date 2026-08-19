@@ -10,6 +10,8 @@ export type FindingCategory =
 
 export type Severity = "error" | "warning" | "info";
 
+export type ReviewStatus = "open" | "resolved";
+
 export type FixKind =
   | "rename"
   | "apply-text-style"
@@ -27,6 +29,7 @@ export type FindingFix = {
 
 export type Finding = {
   id: string;
+  ruleId: string;
   category: FindingCategory;
   severity: Severity;
   title: string;
@@ -37,6 +40,8 @@ export type Finding = {
   screenName: string;
   relatedNodeIds?: string[];
   fix?: FindingFix;
+  status: ReviewStatus;
+  comment: string;
 };
 
 export type LibrarySummary = {
@@ -51,6 +56,7 @@ export type QaReport = {
   nodeCount: number;
   library: LibrarySummary;
   counts: Record<Severity, number>;
+  resolvedCount: number;
   findings: Finding[];
 };
 
@@ -69,6 +75,13 @@ export type ColorToken = {
   g: number;
   b: number;
   a: number;
+  hex: string;
+};
+
+export type SpacingToken = {
+  id: string;
+  name: string;
+  value: number;
 };
 
 export type TextSignature = {
@@ -84,6 +97,7 @@ export type Library = {
   colorVariables: Variable[];
   floatVariables: Variable[];
   spacingValues: Set<number>;
+  spacingTokens: SpacingToken[];
   radiusValues: Set<number>;
   fontFamilies: Set<string>;
   fontSizes: Set<number>;
@@ -94,21 +108,32 @@ export type Library = {
   hasSpacingTokens: boolean;
 };
 
+export type ReviewNote = {
+  status: ReviewStatus;
+  comment: string;
+  updatedAt: number;
+};
+
+export type ReviewStore = Record<string, ReviewNote>;
+
 export type CheckContext = {
   library: Library;
   screens: FrameNode[];
   nodes: WalkedNode[];
+  review: ReviewStore;
   findings: Finding[];
   add: (input: NewFinding) => void;
 };
 
 export type NewFinding = {
+  ruleId: string;
   category: FindingCategory;
   severity: Severity;
   title: string;
   detail: string;
   node: SceneNode;
   screen: FrameNode;
+  extra?: string;
   relatedNodes?: SceneNode[];
   fix?: FindingFix;
 };

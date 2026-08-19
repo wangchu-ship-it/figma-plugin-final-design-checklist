@@ -28,6 +28,17 @@ function matchingStyles(ctx: CheckContext, segment: Segment): TextStyle[] {
   );
 }
 
+function nearestLibrarySize(sizes: Set<number>, size: number): { size: number; delta: number } | null {
+  let best: { size: number; delta: number } | null = null;
+  for (const allowed of sizes) {
+    const delta = Math.abs(allowed - size);
+    if (!best || delta < best.delta) {
+      best = { size: allowed, delta };
+    }
+  }
+  return best;
+}
+
 export function checkTypography(ctx: CheckContext) {
   const sizeUsage = new Map<number, number>();
   const familyUsage = new Map<string, number>();
@@ -49,57 +60,51 @@ export function checkTypography(ctx: CheckContext) {
 
   for (const { node, screen, segment } of texts) {
     const usesStyle = segment.textStyleId.length > 0;
+    const matches = matchingStyles(ctx, segment);
 
     if (ctx.library.hasTextStyles && !usesStyle) {
-      const matches = matchingStyles(ctx, segment);
-      ctx.add({
-        category: "typography",
-        severity: "error",
-        title: "Text is not using a library text style",
-        detail: `${segment.fontName.family} ${segment.fontName.style} / ${segment.fontSize}px is applied as a raw value.`,
-        node,
-        screen,
-        fix:
-          matches.length === 1
-            ? {
-                kind: "apply-text-style",
-                label: `Apply “${matches[0].name}”`,
-                payload: { styleId: matches[0].id },
-              }
-            : undefined,
-      });
-    }
-
-    if (ctx.library.hasTextStyles && !ctx.library.fontFamilies.has(segment.fontName.family)) {
-      ctx.add({
-        category: "typography",
-        severity: "error",
-        title: "Font family is not in the design library",
-        detail: `“${segment.fontName.family}” is not used by any local text style.`,
-        node,
-        screen,
-      });
-    }
-
-    if (ctx.library.hasTextStyles && !ctx.library.fontSizes.has(segment.fontSize) && !usesStyle) {
-      ctx.add({
-        category: "typography",
-        severity: "warning",
-        title: "Font size is not in the design library",
-        detail: `${segment.fontSize}px is not defined by a local text style.`,
-        node,
-        screen,
-      });
+      const nearest = nearestLibrarySize(ctx.library.fontSizes, segment.fontSize);
+      if (nearest && nearest.delta > 0.2 && nearest.delta <= 1.5) {
+        ctx.add({
+          ruleId: "type-size-off-library",
+          extra: String(segment.fontSize),
+          category: "typography",
+          severity: "error",
+          title: "Font size looks like a library typo",
+          detail: `${segment.fontSize}px is ${nearest.delta.toFixed(0)}px off the library size ${nearest.size}px.`,
+          node,
+          screen,
+        });
+      } else if (matches.length === 1) {
+        ctx.add({
+          ruleId: "type-unbound-style",
+          extra: matches[0].id,
+          category: "typography",
+          severity: "warning",
+          title: "Text matches a library style but is not linked",
+          detail: `${segment.fontName.family} ${segment.fontName.style} / ${segment.fontSize}px matches “${matches[0].name}”.`,
+          node,
+          screen,
+          fix: {
+            kind: "apply-text-style",
+            label: `Apply “${matches[0].name}”`,
+            payload: { styleId: matches[0].id },
+          },
+        });
+      }
     }
 
     if (ctx.library.hasTextStyles && usesStyle) {
-      const matches = matchingStyles(ctx, segment);
-      const style = matches.find((item) => item.id === segment.textStyleId) ?? ctx.library.textStyles.find((item) => item.id === segment.textStyleId);
+      const style =
+        matches.find((item) => item.id === segment.textStyleId) ??
+        ctx.library.textStyles.find((item) => item.id === segment.textStyleId);
       if (style && lineHeightKey(style.lineHeight) !== lineHeightKey(segment.lineHeight)) {
         ctx.add({
+          ruleId: "type-line-height-override",
+          extra: style.id,
           category: "typography",
           severity: "warning",
-          title: "Line height does not match the text style",
+          title: "Line height was overridden off the text style",
           detail: `Style “${style.name}” expects ${lineHeightKey(style.lineHeight)}, found ${lineHeightKey(segment.lineHeight)}.`,
           node,
           screen,
@@ -114,6 +119,8 @@ export function checkTypography(ctx: CheckContext) {
 
     if (!ctx.library.hasTextStyles && dominantFamily && segment.fontName.family !== dominantFamily) {
       ctx.add({
+        ruleId: "type-inconsistent-family",
+        extra: segment.fontName.family,
         category: "typography",
         severity: "warning",
         title: "Inconsistent font family",
@@ -126,6 +133,8 @@ export function checkTypography(ctx: CheckContext) {
     const sizeCount = sizeUsage.get(segment.fontSize) ?? 0;
     if (!ctx.library.hasTextStyles && sizeCount === 1 && sizeUsage.size > 3) {
       ctx.add({
+        ruleId: "type-one-off-size",
+        extra: String(segment.fontSize),
         category: "typography",
         severity: "info",
         title: "One-off font size",

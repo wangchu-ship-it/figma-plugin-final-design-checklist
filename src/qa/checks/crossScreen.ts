@@ -1,4 +1,4 @@
-import { autoLayout, firstText, normalizeName, solidPaints } from "../helpers";
+import { autoLayout, estimatedLineCount, firstText, firstTextNode, normalizeName, solidPaints } from "../helpers";
 import type { CheckContext } from "../types";
 
 type Snapshot = {
@@ -6,13 +6,14 @@ type Snapshot = {
   screen: FrameNode;
   padding?: string;
   gap?: number;
-  size: string;
+  width: number;
+  height: number;
   fill?: string;
-  type: string;
+  lines: number;
   text?: string;
 };
 
-const ROLE = /table|header|nav|navbar|footer|sidebar|button|input|search|card|tab|toolbar|list|row/;
+const ROLE = /table|header|nav|navbar|footer|sidebar|button|input|search|card|tab|toolbar|list|row|cell/;
 
 function snapshot(node: SceneNode, screen: FrameNode): Snapshot {
   const layout = autoLayout(node);
@@ -20,15 +21,19 @@ function snapshot(node: SceneNode, screen: FrameNode): Snapshot {
     ? [layout.paddingTop, layout.paddingRight, layout.paddingBottom, layout.paddingLeft].map(Math.round).join(",")
     : undefined;
   const fills = "fills" in node ? solidPaints(node.fills)[0] : undefined;
+  const text = firstTextNode(node);
 
   return {
     node,
     screen,
     padding,
     gap: layout ? Math.round(layout.itemSpacing) : undefined,
-    size: "width" in node ? `${Math.round(node.width)}×${Math.round(node.height)}` : "",
-    fill: fills ? `${Math.round(fills.color.r * 255)},${Math.round(fills.color.g * 255)},${Math.round(fills.color.b * 255)}` : undefined,
-    type: firstText(node) ? "text-block" : node.type,
+    width: "width" in node ? Math.round(node.width) : 0,
+    height: "height" in node ? Math.round(node.height) : 0,
+    fill: fills
+      ? `${Math.round(fills.color.r * 255)},${Math.round(fills.color.g * 255)},${Math.round(fills.color.b * 255)}`
+      : undefined,
+    lines: text ? estimatedLineCount(text) : 1,
     text: firstText(node) ?? undefined,
   };
 }
@@ -75,8 +80,30 @@ export function checkCrossScreen(ctx: CheckContext) {
     const name = key.split("::")[0];
     const paddings = new Set(group.map((item) => item.padding).filter(Boolean));
     const gaps = new Set(group.map((item) => item.gap).filter((value) => value != null));
-    const sizes = new Set(group.map((item) => item.size).filter(Boolean));
     const fills = new Set(group.map((item) => item.fill).filter(Boolean));
+    const heights = new Set(group.map((item) => item.height));
+    const lines = new Set(group.map((item) => item.lines));
+
+    const wrap =
+      (ROLE.test(name) || name.includes("table") || name.includes("row")) &&
+      heights.size > 1 &&
+      Math.max(...heights) - Math.min(...heights) >= 8;
+
+    if (wrap) {
+      const tallest = [...group].sort((a, b) => b.height - a.height)[0];
+      const shortest = [...group].sort((a, b) => a.height - b.height)[0];
+      ctx.add({
+        ruleId: "cross-screen-wrap-height",
+        extra: key,
+        category: "cross-screen",
+        severity: "warning",
+        title: `“${name}” grew on one screen`,
+        detail: `${tallest.height}px (${tallest.lines} line${tallest.lines === 1 ? "" : "s"}) on “${tallest.screen.name}” vs ${shortest.height}px (${shortest.lines} line${shortest.lines === 1 ? "" : "s"}) on “${shortest.screen.name}”. Long copy wrapping can be intentional — mark resolved if it is.`,
+        node: tallest.node,
+        screen: tallest.screen,
+        relatedNodes: group.filter((item) => item.node.id !== tallest.node.id).slice(0, 8).map((item) => item.node),
+      });
+    }
 
     const issues: string[] = [];
     if (paddings.size > 1) {
@@ -88,8 +115,8 @@ export function checkCrossScreen(ctx: CheckContext) {
     if (fills.size > 1) {
       issues.push("fill color");
     }
-    if (sizes.size > 1 && sizes.size <= 4) {
-      issues.push(`size ${[...sizes].join(" vs ")}`);
+    if (lines.size > 1 && !wrap) {
+      issues.push(`text lines ${[...lines].join(" vs ")}`);
     }
 
     if (issues.length === 0) {
@@ -97,10 +124,12 @@ export function checkCrossScreen(ctx: CheckContext) {
     }
 
     ctx.add({
+      ruleId: "cross-screen-inconsistent",
+      extra: key,
       category: "cross-screen",
       severity: /table|header|nav|button/.test(name) ? "error" : "warning",
       title: `“${name}” is inconsistent across screens`,
-      detail: `Used on ${screens.size} selected screens with different ${issues.join(", ")}.`,
+      detail: `Used on ${screens.size} selected screens with different ${issues.join(", ")}. Mark resolved if the difference is an intentional content/layout choice.`,
       node: group[0].node,
       screen: group[0].screen,
       relatedNodes: group.slice(1, 8).map((item) => item.node),

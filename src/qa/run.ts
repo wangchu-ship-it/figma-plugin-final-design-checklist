@@ -8,13 +8,49 @@ import { checkSpacing } from "./checks/spacing";
 import { checkTypography } from "./checks/typography";
 import { createContext } from "./helpers";
 import { loadLibrary } from "./library";
-import type { QaReport } from "./types";
+import { loadReview } from "./review";
+import type { Finding, QaReport, ReviewStore } from "./types";
 import { walkScreen } from "./walk";
+
+function toReport(
+  findings: Finding[],
+  screenCount: number,
+  nodeCount: number,
+  library: QaReport["library"],
+): QaReport {
+  const open = findings.filter((finding) => finding.status !== "resolved");
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const finding of open) {
+    counts[finding.severity] += 1;
+  }
+
+  return {
+    screenCount,
+    nodeCount,
+    library,
+    counts,
+    resolvedCount: findings.length - open.length,
+    findings,
+  };
+}
+
+export function applyReviewToReport(report: QaReport, review: ReviewStore): QaReport {
+  const findings = report.findings.map((finding) => {
+    const note = review[finding.id];
+    if (!note) {
+      return finding;
+    }
+    return { ...finding, status: note.status, comment: note.comment };
+  });
+
+  return toReport(findings, report.screenCount, report.nodeCount, report.library);
+}
 
 export async function runQa(screens: FrameNode[]): Promise<QaReport> {
   const library = await loadLibrary();
+  const review = loadReview();
   const nodes = screens.flatMap(walkScreen);
-  const ctx = createContext(library, screens, nodes);
+  const ctx = createContext(library, screens, nodes, review);
 
   checkHygiene(ctx);
   checkSpacing(ctx);
@@ -25,21 +61,10 @@ export async function runQa(screens: FrameNode[]): Promise<QaReport> {
   checkPatterns(ctx);
   checkCrossScreen(ctx);
 
-  const counts = { error: 0, warning: 0, info: 0 };
-  for (const finding of ctx.findings) {
-    counts[finding.severity] += 1;
-  }
-
-  return {
-    screenCount: screens.length,
-    nodeCount: nodes.length,
-    library: {
-      textStyles: library.textStyles.length,
-      paintStyles: library.paintStyles.length,
-      colorVariables: library.colorVariables.length,
-      spacingTokens: library.hasSpacingTokens ? library.spacingValues.size : 0,
-    },
-    counts,
-    findings: ctx.findings,
-  };
+  return toReport(ctx.findings, screens.length, nodes.length, {
+    textStyles: library.textStyles.length,
+    paintStyles: library.paintStyles.length,
+    colorVariables: library.colorVariables.length,
+    spacingTokens: library.spacingTokens.length,
+  });
 }

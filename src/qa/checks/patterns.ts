@@ -29,6 +29,8 @@ export function checkPatterns(ctx: CheckContext) {
     }
 
     ctx.add({
+      ruleId: "pattern-size-drift",
+      extra: name,
       category: "patterns",
       severity: "warning",
       title: "Same pattern, different size",

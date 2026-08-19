@@ -1,4 +1,4 @@
-import type { Finding, QaReport } from "./qa/types";
+import type { Finding, QaReport, ReviewStatus } from "./qa/types";
 
 export type ScreenInfo = {
   id: string;
@@ -25,6 +25,7 @@ export type UIToPluginMessage =
   | { type: "focus-nodes"; ids: string[] }
   | { type: "run-qa"; ids: string[] }
   | { type: "apply-fix"; findingId: string }
+  | { type: "set-review"; findingId: string; status?: ReviewStatus; comment?: string }
   | { type: "close" };
 
 export type { Finding, QaReport };

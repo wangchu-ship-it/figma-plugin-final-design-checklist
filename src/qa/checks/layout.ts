@@ -36,6 +36,7 @@ export function checkLayout(ctx: CheckContext) {
       const direction = looksStacked(node.children);
       if (direction) {
         ctx.add({
+          ruleId: "layout-missing-autolayout",
           category: "layout",
           severity: "warning",
           title: "Stacked layers are not using auto layout",
@@ -73,6 +74,8 @@ export function checkLayout(ctx: CheckContext) {
 
     seen.add(node.id);
     ctx.add({
+      ruleId: "layout-inconsistent-gap",
+      extra: node.name.toLowerCase(),
       category: "layout",
       severity: "warning",
       title: "Same named layout uses different gaps",

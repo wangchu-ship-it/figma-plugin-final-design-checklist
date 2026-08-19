@@ -14,9 +14,9 @@
       header, .toolbar, footer, .summary, .filters { padding: 12px 16px; }
       header { border-bottom: 1px solid var(--figma-color-border); }
       h1 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
-      .hint, .meta, #status, .empty { color: var(--figma-color-text-secondary); }
+      .hint, .meta, #status, .empty, .comment { color: var(--figma-color-text-secondary); }
       .hint, .empty { margin: 0; }
-      .toolbar, footer, .summary, .finding-actions { display: flex; gap: 8px; }
+      .toolbar, footer, .summary, .finding-actions { display: flex; gap: 8px; flex-wrap: wrap; }
       footer, .summary { align-items: center; justify-content: space-between; }
       footer { border-top: 1px solid var(--figma-color-border); }
       .list, .findings { flex: 1; margin: 0; padding: 0 8px 8px; overflow: auto; list-style: none; }
@@ -29,6 +29,18 @@
       .screen:hover, .screen.selected, .finding:hover { background: var(--figma-color-bg-secondary); }
       .name { font-weight: 600; }
       .empty { margin: 16px; }
+      .comment { margin: 0; white-space: pre-wrap; }
+      textarea {
+        width: 100%;
+        min-height: 56px;
+        resize: vertical;
+        border: 1px solid var(--figma-color-border);
+        border-radius: 6px;
+        padding: 6px 8px;
+        font: inherit;
+        color: inherit;
+        background: var(--figma-color-bg);
+      }
       button.action {
         border: none; border-radius: 6px; padding: 8px 12px;
         background: var(--figma-color-bg-secondary); color: var(--figma-color-text); cursor: pointer;
@@ -71,6 +83,7 @@
           <div id="counts"></div>
           <button class="action" id="back" type="button">Screens</button>
         </div>
+        <div class="filters" id="status-filters"></div>
         <div class="filters" id="filters"></div>
         <ul class="findings" id="findings"></ul>
         <p class="empty" id="report-empty" hidden></p>
@@ -104,6 +117,8 @@
       let running = false;
       let view = "select";
       let category = "all";
+      let statusFilter = "open";
+      let editingId = null;
 
       function post(pluginMessage) {
         parent.postMessage({ pluginMessage }, "*");
@@ -160,10 +175,30 @@
         $("clear").disabled = selectedIds.length === 0;
       }
 
+      function openFindings() {
+        return report ? report.findings.filter((item) => item.status !== "resolved") : [];
+      }
+
+      function resolvedFindings() {
+        return report ? report.findings.filter((item) => item.status === "resolved") : [];
+      }
+
       function visibleFindings() {
-        if (!report) return [];
-        if (category === "all") return report.findings;
-        return report.findings.filter((item) => item.category === category);
+        const pool = statusFilter === "resolved" ? resolvedFindings() : openFindings();
+        if (category === "all") return pool;
+        return pool.filter((item) => item.category === category);
+      }
+
+      function addButton(parent, label, className, onClick) {
+        const button = document.createElement("button");
+        button.className = className;
+        button.type = "button";
+        button.textContent = label;
+        button.onclick = (event) => {
+          event.stopPropagation();
+          onClick();
+        };
+        parent.append(button);
       }
 
       function renderReport() {
@@ -173,10 +208,28 @@
           `<strong class="count warning">${report.counts.warning}</strong> warnings · ` +
           `${report.counts.info} info`;
 
+        const statusFilters = $("status-filters");
+        statusFilters.innerHTML = "";
+        for (const [id, label, count] of [
+          ["open", "Open", openFindings().length],
+          ["resolved", "Resolved", resolvedFindings().length],
+        ]) {
+          const button = document.createElement("button");
+          button.className = "chip" + (statusFilter === id ? " active" : "");
+          button.textContent = label + " " + count;
+          button.onclick = () => {
+            statusFilter = id;
+            editingId = null;
+            renderReport();
+          };
+          statusFilters.append(button);
+        }
+
+        const pool = statusFilter === "resolved" ? resolvedFindings() : openFindings();
         const filters = $("filters");
         filters.innerHTML = "";
         for (const [id, label] of CATEGORIES) {
-          const count = id === "all" ? report.findings.length : report.findings.filter((item) => item.category === id).length;
+          const count = id === "all" ? pool.length : pool.filter((item) => item.category === id).length;
           const button = document.createElement("button");
           button.className = "chip" + (category === id ? " active" : "");
           button.textContent = count ? label + " " + count : label;
@@ -192,34 +245,76 @@
         const empty = $("report-empty");
         list.innerHTML = "";
         empty.hidden = items.length > 0;
-        empty.textContent = report.findings.length === 0
-          ? "No issues found on the selected screens."
-          : "No issues in this category.";
+        empty.textContent = statusFilter === "resolved"
+          ? "No resolved issues yet. Mark an issue resolved to hide it on the next run."
+          : report.findings.length === 0
+            ? "No issues found on the selected screens."
+            : "No open issues in this category.";
 
         for (const finding of items) {
           const item = document.createElement("li");
           item.className = "finding";
           const related = [finding.nodeId].concat(finding.relatedNodeIds || []);
-          item.innerHTML =
-            `<div><span class="sev ${finding.severity}">${finding.severity}</span> · ${finding.category}</div>` +
-            `<div class="name"></div><div class="meta"></div><div></div>`;
-          const parts = item.querySelectorAll("div");
-          parts[1].textContent = finding.title;
-          parts[2].textContent = finding.nodeName + " · " + finding.screenName;
-          parts[3].textContent = finding.detail;
-          if (finding.fix) {
+          const header = document.createElement("div");
+          header.innerHTML = `<span class="sev ${finding.severity}">${finding.severity}</span> · ${finding.category}`;
+          const title = document.createElement("div");
+          title.className = "name";
+          title.textContent = finding.title;
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          meta.textContent = finding.nodeName + " · " + finding.screenName;
+          const detail = document.createElement("div");
+          detail.textContent = finding.detail;
+          item.append(header, title, meta, detail);
+
+          if (finding.comment) {
+            const comment = document.createElement("p");
+            comment.className = "comment";
+            comment.textContent = "Comment: " + finding.comment;
+            item.append(comment);
+          }
+
+          if (editingId === finding.id) {
+            const box = document.createElement("textarea");
+            box.value = finding.comment || "";
+            box.placeholder = "Why this is intentional, or what still needs a look…";
+            box.onclick = (event) => event.stopPropagation();
+            item.append(box);
             const actions = document.createElement("div");
             actions.className = "finding-actions";
-            const fix = document.createElement("button");
-            fix.className = "action primary";
-            fix.textContent = finding.fix.label;
-            fix.onclick = (event) => {
-              event.stopPropagation();
-              post({ type: "apply-fix", findingId: finding.id });
-            };
-            actions.append(fix);
+            addButton(actions, "Save comment", "action primary", () => {
+              post({ type: "set-review", findingId: finding.id, comment: box.value });
+              editingId = null;
+            });
+            addButton(actions, "Cancel", "action", () => {
+              editingId = null;
+              renderReport();
+            });
+            item.append(actions);
+          } else {
+            const actions = document.createElement("div");
+            actions.className = "finding-actions";
+            if (finding.fix && finding.status !== "resolved") {
+              addButton(actions, finding.fix.label, "action primary", () => {
+                post({ type: "apply-fix", findingId: finding.id });
+              });
+            }
+            addButton(actions, finding.comment ? "Edit comment" : "Comment", "action", () => {
+              editingId = finding.id;
+              renderReport();
+            });
+            if (finding.status === "resolved") {
+              addButton(actions, "Reopen", "action", () => {
+                post({ type: "set-review", findingId: finding.id, status: "open" });
+              });
+            } else {
+              addButton(actions, "Mark resolved", "action", () => {
+                post({ type: "set-review", findingId: finding.id, status: "resolved" });
+              });
+            }
             item.append(actions);
           }
+
           item.onclick = () => post({ type: "focus-nodes", ids: related });
           list.append(item);
         }
@@ -227,7 +322,7 @@
 
       function render() {
         if (running) {
-          $("hint").textContent = "Checking selected screens…";
+          $("hint").textContent = "Checking selected screens against the library…";
           $("status").textContent = "Running QA";
           $("run").disabled = true;
           $("run").textContent = "Running…";
@@ -247,10 +342,11 @@
         }
 
         $("hint").textContent = report
-          ? `Checked ${report.screenCount} screens · ${report.nodeCount} layers · library ${report.library.textStyles} text styles, ${report.library.colorVariables} color vars`
+          ? `Library: ${report.library.colorVariables} colors, ${report.library.spacingTokens} spacing tokens, ${report.library.textStyles} text styles. Mark issues resolved so they stay dismissed.`
           : "QA report";
+        const openCount = openFindings().length;
         $("status").textContent = report
-          ? report.findings.length + " issue" + (report.findings.length === 1 ? "" : "s")
+          ? openCount + " open · " + (report.resolvedCount || 0) + " resolved"
           : "";
         $("run").textContent = "Re-run QA";
         renderReport();
@@ -266,6 +362,8 @@
       $("run").onclick = () => {
         const ids = view === "report" ? runIds : selectedIds;
         runIds = ids;
+        statusFilter = "open";
+        editingId = null;
         post({ type: "run-qa", ids });
       };
 

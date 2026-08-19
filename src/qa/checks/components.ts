@@ -11,6 +11,7 @@ export function checkComponents(ctx: CheckContext) {
 
     if (node.type === "INSTANCE" && isDefaultName(node.name)) {
       ctx.add({
+        ruleId: "component-instance-default-name",
         category: "components",
         severity: "warning",
         title: "Component instance has a default name",
@@ -22,6 +23,7 @@ export function checkComponents(ctx: CheckContext) {
 
     if (node.type === "COMPONENT" && isDefaultName(node.name)) {
       ctx.add({
+        ruleId: "component-default-name",
         category: "components",
         severity: "error",
         title: "Component is still using a default name",
@@ -50,13 +52,15 @@ export function checkComponents(ctx: CheckContext) {
     clusters.set(key, group);
   }
 
-  for (const group of clusters.values()) {
+  for (const [key, group] of clusters) {
     if (group.length < 3) {
       continue;
     }
 
     const uniqueScreens = new Set(group.map((item) => item.screen.id));
     ctx.add({
+      ruleId: "component-repeated-structure",
+      extra: key,
       category: "components",
       severity: uniqueScreens.size > 1 ? "warning" : "info",
       title: "Repeated UI is not a component",
