@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        font: 12px/1.4 Inter, system-ui, sans-serif;
+        margin: 16px;
+        color: var(--figma-color-text);
+      }
+
+      h1 {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 0 0 8px;
+      }
+
+      p {
+        margin: 0 0 16px;
+        color: var(--figma-color-text-secondary);
+      }
+
+      button {
+        border: none;
+        border-radius: 6px;
+        padding: 8px 12px;
+        background: var(--figma-color-bg-brand);
+        color: var(--figma-color-text-onbrand);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Final Design Checklist</h1>
+    <p>Plugin loaded. Design QA checks will be added here.</p>
+    <button id="close">Close</button>
+    <script>
+      document.getElementById("close").onclick = () => {
+        parent.postMessage({ pluginMessage: { type: "close" } }, "*");
+      };
+    </script>
+  </body>
+</html>
