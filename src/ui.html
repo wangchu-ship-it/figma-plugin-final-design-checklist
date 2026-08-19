@@ -3,41 +3,310 @@
   <head>
     <meta charset="utf-8" />
     <style>
+      * { box-sizing: border-box; }
       body {
+        margin: 0;
         font: 12px/1.4 Inter, system-ui, sans-serif;
-        margin: 16px;
         color: var(--figma-color-text);
+        background: var(--figma-color-bg);
       }
-
-      h1 {
-        font-size: 14px;
-        font-weight: 600;
-        margin: 0 0 8px;
+      .app { display: flex; flex-direction: column; height: 100vh; }
+      header, .toolbar, footer, .summary, .filters { padding: 12px 16px; }
+      header { border-bottom: 1px solid var(--figma-color-border); }
+      h1 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+      .hint, .meta, #status, .empty { color: var(--figma-color-text-secondary); }
+      .hint, .empty { margin: 0; }
+      .toolbar, footer, .summary, .finding-actions { display: flex; gap: 8px; }
+      footer, .summary { align-items: center; justify-content: space-between; }
+      footer { border-top: 1px solid var(--figma-color-border); }
+      .list, .findings { flex: 1; margin: 0; padding: 0 8px 8px; overflow: auto; list-style: none; }
+      .screen, .finding {
+        display: flex; gap: 8px; width: 100%; margin: 0 0 4px; padding: 8px;
+        border-radius: 6px; background: transparent; color: inherit; text-align: left;
       }
-
-      p {
-        margin: 0 0 16px;
-        color: var(--figma-color-text-secondary);
+      .screen { align-items: flex-start; cursor: pointer; }
+      .finding { flex-direction: column; cursor: pointer; border: 1px solid var(--figma-color-border); }
+      .screen:hover, .screen.selected, .finding:hover { background: var(--figma-color-bg-secondary); }
+      .name { font-weight: 600; }
+      .empty { margin: 16px; }
+      button.action {
+        border: none; border-radius: 6px; padding: 8px 12px;
+        background: var(--figma-color-bg-secondary); color: var(--figma-color-text); cursor: pointer;
       }
-
-      button {
-        border: none;
-        border-radius: 6px;
-        padding: 8px 12px;
-        background: var(--figma-color-bg-brand);
-        color: var(--figma-color-text-onbrand);
-        cursor: pointer;
+      button.primary { background: var(--figma-color-bg-brand); color: var(--figma-color-text-onbrand); }
+      button.action:disabled { opacity: 0.5; cursor: default; }
+      .chip {
+        border: 1px solid var(--figma-color-border); border-radius: 12px;
+        padding: 4px 8px; background: transparent; color: inherit; cursor: pointer;
       }
+      .chip.active { background: var(--figma-color-bg-brand); color: var(--figma-color-text-onbrand); border-color: transparent; }
+      .filters { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 0; }
+      .sev { font-weight: 600; text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; }
+      .sev.error { color: var(--figma-color-text-danger); }
+      .sev.warning { color: var(--figma-color-text-warning); }
+      .sev.info { color: var(--figma-color-text-secondary); }
+      .count.error { color: var(--figma-color-text-danger); }
+      .count.warning { color: var(--figma-color-text-warning); }
+      .hidden { display: none; }
     </style>
   </head>
   <body>
-    <h1>Final Design Checklist</h1>
-    <p>Plugin loaded. Design QA checks will be added here.</p>
-    <button id="close">Close</button>
+    <div class="app">
+      <header>
+        <h1>Final Design Checklist</h1>
+        <p class="hint" id="hint">Select screens, then run QA.</p>
+      </header>
+
+      <div id="select-view" class="app" style="height: auto; flex: 1; min-height: 0;">
+        <div class="toolbar">
+          <button class="action" id="select-all" type="button">Select all</button>
+          <button class="action" id="clear" type="button">Clear</button>
+        </div>
+        <ul class="list" id="screen-list"></ul>
+        <p class="empty" id="empty" hidden></p>
+      </div>
+
+      <div id="report-view" class="hidden" style="flex: 1; min-height: 0; display: none; flex-direction: column;">
+        <div class="summary">
+          <div id="counts"></div>
+          <button class="action" id="back" type="button">Screens</button>
+        </div>
+        <div class="filters" id="filters"></div>
+        <ul class="findings" id="findings"></ul>
+        <p class="empty" id="report-empty" hidden></p>
+      </div>
+
+      <footer>
+        <span id="status">No screens selected</span>
+        <div class="toolbar" style="padding: 0;">
+          <button class="action primary" id="run" type="button">Run QA</button>
+          <button class="action" id="close" type="button">Close</button>
+        </div>
+      </footer>
+    </div>
     <script>
-      document.getElementById("close").onclick = () => {
-        parent.postMessage({ pluginMessage: { type: "close" } }, "*");
+      const CATEGORIES = [
+        ["all", "All"],
+        ["spacing", "Spacing"],
+        ["typography", "Type"],
+        ["colors", "Colors"],
+        ["components", "Components"],
+        ["layout", "Layout"],
+        ["hygiene", "Hygiene"],
+        ["patterns", "Patterns"],
+        ["cross-screen", "Cross-screen"],
+      ];
+
+      let screens = [];
+      let selectedIds = [];
+      let runIds = [];
+      let report = null;
+      let running = false;
+      let view = "select";
+      let category = "all";
+
+      function post(pluginMessage) {
+        parent.postMessage({ pluginMessage }, "*");
+      }
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function setView(next) {
+        view = next;
+        $("select-view").style.display = next === "select" ? "flex" : "none";
+        $("report-view").style.display = next === "report" ? "flex" : "none";
+        $("report-view").classList.toggle("hidden", next !== "report");
+      }
+
+      function renderScreens() {
+        const list = $("screen-list");
+        const empty = $("empty");
+        const selected = new Set(selectedIds);
+        list.innerHTML = "";
+
+        if (screens.length === 0) {
+          empty.hidden = false;
+          empty.textContent = "No frames found on this page. Create a frame for each screen, then select it.";
+        } else {
+          empty.hidden = true;
+          for (const screen of screens) {
+            const item = document.createElement("li");
+            const row = document.createElement("div");
+            const checkbox = document.createElement("input");
+            const text = document.createElement("span");
+            row.className = "screen" + (selected.has(screen.id) ? " selected" : "");
+            checkbox.type = "checkbox";
+            checkbox.checked = selected.has(screen.id);
+            checkbox.addEventListener("click", (event) => event.stopPropagation());
+            checkbox.addEventListener("change", () => {
+              const next = new Set(selectedIds);
+              if (checkbox.checked) next.add(screen.id);
+              else next.delete(screen.id);
+              post({ type: "set-selection", ids: [...next] });
+            });
+            text.innerHTML = `<div class="name"></div><div class="meta"></div>`;
+            text.querySelector(".name").textContent = screen.name;
+            text.querySelector(".meta").textContent = screen.width + " × " + screen.height;
+            row.append(checkbox, text);
+            row.addEventListener("click", () => post({ type: "focus", id: screen.id }));
+            item.append(row);
+            list.append(item);
+          }
+        }
+
+        $("select-all").disabled = screens.length === 0;
+        $("clear").disabled = selectedIds.length === 0;
+      }
+
+      function visibleFindings() {
+        if (!report) return [];
+        if (category === "all") return report.findings;
+        return report.findings.filter((item) => item.category === category);
+      }
+
+      function renderReport() {
+        if (!report) return;
+        $("counts").innerHTML =
+          `<strong class="count error">${report.counts.error}</strong> errors · ` +
+          `<strong class="count warning">${report.counts.warning}</strong> warnings · ` +
+          `${report.counts.info} info`;
+
+        const filters = $("filters");
+        filters.innerHTML = "";
+        for (const [id, label] of CATEGORIES) {
+          const count = id === "all" ? report.findings.length : report.findings.filter((item) => item.category === id).length;
+          const button = document.createElement("button");
+          button.className = "chip" + (category === id ? " active" : "");
+          button.textContent = count ? label + " " + count : label;
+          button.onclick = () => {
+            category = id;
+            renderReport();
+          };
+          filters.append(button);
+        }
+
+        const items = visibleFindings();
+        const list = $("findings");
+        const empty = $("report-empty");
+        list.innerHTML = "";
+        empty.hidden = items.length > 0;
+        empty.textContent = report.findings.length === 0
+          ? "No issues found on the selected screens."
+          : "No issues in this category.";
+
+        for (const finding of items) {
+          const item = document.createElement("li");
+          item.className = "finding";
+          const related = [finding.nodeId].concat(finding.relatedNodeIds || []);
+          item.innerHTML =
+            `<div><span class="sev ${finding.severity}">${finding.severity}</span> · ${finding.category}</div>` +
+            `<div class="name"></div><div class="meta"></div><div></div>`;
+          const parts = item.querySelectorAll("div");
+          parts[1].textContent = finding.title;
+          parts[2].textContent = finding.nodeName + " · " + finding.screenName;
+          parts[3].textContent = finding.detail;
+          if (finding.fix) {
+            const actions = document.createElement("div");
+            actions.className = "finding-actions";
+            const fix = document.createElement("button");
+            fix.className = "action primary";
+            fix.textContent = finding.fix.label;
+            fix.onclick = (event) => {
+              event.stopPropagation();
+              post({ type: "apply-fix", findingId: finding.id });
+            };
+            actions.append(fix);
+            item.append(actions);
+          }
+          item.onclick = () => post({ type: "focus-nodes", ids: related });
+          list.append(item);
+        }
+      }
+
+      function render() {
+        if (running) {
+          $("hint").textContent = "Checking selected screens…";
+          $("status").textContent = "Running QA";
+          $("run").disabled = true;
+          $("run").textContent = "Running…";
+          return;
+        }
+
+        $("run").textContent = view === "report" ? "Re-run QA" : "Run QA";
+        $("run").disabled = (view === "select" ? selectedIds : runIds).length === 0;
+
+        if (view === "select") {
+          $("hint").textContent = "Select frames on the canvas (Shift-click for multiple), or check screens below.";
+          const count = selectedIds.length;
+          $("status").textContent =
+            count === 0 ? "No screens selected" : count === 1 ? "1 screen selected" : count + " screens selected";
+          renderScreens();
+          return;
+        }
+
+        $("hint").textContent = report
+          ? `Checked ${report.screenCount} screens · ${report.nodeCount} layers · library ${report.library.textStyles} text styles, ${report.library.colorVariables} color vars`
+          : "QA report";
+        $("status").textContent = report
+          ? report.findings.length + " issue" + (report.findings.length === 1 ? "" : "s")
+          : "";
+        $("run").textContent = "Re-run QA";
+        renderReport();
+      }
+
+      $("select-all").onclick = () => post({ type: "set-selection", ids: screens.map((screen) => screen.id) });
+      $("clear").onclick = () => post({ type: "set-selection", ids: [] });
+      $("close").onclick = () => post({ type: "close" });
+      $("back").onclick = () => {
+        setView("select");
+        render();
       };
+      $("run").onclick = () => {
+        const ids = view === "report" ? runIds : selectedIds;
+        runIds = ids;
+        post({ type: "run-qa", ids });
+      };
+
+      onmessage = (event) => {
+        const message = event.data.pluginMessage;
+        if (!message) return;
+
+        if (message.type === "state") {
+          screens = message.screens;
+          if (view === "select") {
+            selectedIds = message.selectedIds;
+          }
+          render();
+          return;
+        }
+
+        if (message.type === "running") {
+          running = true;
+          render();
+          return;
+        }
+
+        if (message.type === "report") {
+          running = false;
+          report = message.report;
+          setView("report");
+          render();
+          return;
+        }
+
+        if (message.type === "error") {
+          running = false;
+          $("hint").textContent = message.message;
+          $("run").disabled = selectedIds.length === 0;
+          $("run").textContent = "Run QA";
+          $("status").textContent = "QA failed";
+        }
+      };
+
+      setView("select");
+      post({ type: "ready" });
     </script>
   </body>
 </html>
